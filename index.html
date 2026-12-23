@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex, nofollow">
+<title>Gossip</title>
+<style>
+:root{--blue:#0a84ff;--grey:#e9e9eb;--ink:#111;--muted:#8e8e93;--bg:#fff;--fs:21px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;overscroll-behavior:none}
+#app{display:flex;flex-direction:column;height:100dvh;max-width:560px;margin:0 auto}
+header{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;border-bottom:1px solid #ddd;background:rgba(248,248,248,.95);backdrop-filter:blur(10px)}
+.avatar{width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#111,#444);color:#fff;display:flex;align-items:center;justify-content:center;font-family:Didot,"Bodoni 72",Georgia,serif;font-size:30px;font-style:italic}
+header .name{font-size:14px;margin-top:4px;color:#222}
+#thread{flex:1 1 auto;overflow-y:auto;padding:14px 12px 20px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
+.b{max-width:80%;padding:10px 15px;border-radius:20px;font-size:var(--fs);line-height:1.32;white-space:pre-wrap;word-wrap:break-word;animation:pop .22s ease-out}
+.g{align-self:flex-start;background:var(--grey);color:#000;border-bottom-left-radius:6px}
+.me{align-self:flex-end;background:var(--blue);color:#fff;border-bottom-right-radius:6px}
+.sys{align-self:center;color:var(--muted);font-size:14px;padding:6px 0}
+.b.big{font-size:calc(var(--fs) * 1.5);letter-spacing:.06em}
+.b.photo{padding:4px;background:var(--grey)}
+.b.photo img{display:block;max-width:100%;max-height:60vh;border-radius:16px}
+.teams{align-self:flex-start;display:flex;flex-direction:column;gap:6px}
+.teams span{background:#111;color:#fff;border-radius:14px;padding:8px 14px;font-size:var(--fs);font-weight:600;align-self:flex-start}
+.typing{align-self:flex-start;background:var(--grey);border-radius:20px;padding:14px 16px;display:flex;gap:5px}
+.typing i{width:9px;height:9px;border-radius:50%;background:#999;animation:blink 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.3}40%{opacity:1}}
+@keyframes pop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
+#dock{flex:0 0 auto;padding:10px 12px calc(env(safe-area-inset-bottom) + 12px);border-top:1px solid #ddd;background:#f8f8f8;min-height:20px}
+.choices{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.choices button,.send{font:inherit;font-size:19px;border:0;border-radius:22px;padding:11px 18px;background:var(--blue);color:#fff;cursor:pointer}
+.choices button.alt{background:#fff;color:var(--blue);border:1.5px solid var(--blue)}
+.choices button.joker{background:#111;color:#fff}
+.choices button:disabled{background:#d1d1d6;color:#8e8e93;border:0}
+.choices button.tiny{background:none;color:#bbb;font-size:13px;padding:6px 8px}
+.inrow{display:flex;gap:8px}
+.inrow input{flex:1;font:inherit;font-size:20px;padding:10px 16px;border-radius:22px;border:1.5px solid #ccc;outline:none}
+#splash{position:fixed;inset:0;background:#0b0b0b;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;z-index:10;text-align:center;padding:24px}
+#splash h1{font-family:Didot,"Bodoni 72",Georgia,serif;font-style:italic;font-weight:400;font-size:46px;margin:0}
+#splash p{color:#aaa;margin:0;font-size:17px}
+#splash button{font:inherit;font-size:20px;border:1px solid #fff;background:none;color:#fff;border-radius:30px;padding:14px 26px}
+#splash button.second{border-color:#555;color:#aaa;font-size:16px}
+</style>
+</head>
+<body>
+<div id="splash">
+  <h1>Gossip</h1>
+  <p>Votre seule source fiable.</p>
+  <button id="go">Entrer dans l'Upper East Side</button>
+  <button id="resume" class="second" hidden>Reprendre la partie en cours</button>
+</div>
+<div id="app">
+  <header><div class="avatar" id="hdr">G</div><div class="name">Gossip</div></header>
+  <div id="thread"></div>
+  <div id="dock"></div>
+</div>
+<script>
+"use strict";
+/* ================= OUTILS ================= */
+const $t = document.getElementById("thread"), $d = document.getElementById("dock");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const player = new Audio(); player.preload = "auto";
+let actx = null, wakeLock = null;
+const scroll = () => requestAnimationFrame(() => $t.scrollTop = $t.scrollHeight);
+
+function ping(){
+  try{
+    if(!actx) return;
+    const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(1320, t); o.frequency.setValueAtTime(1760, t + .07);
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + .25);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + .3);
+  }catch(e){}
+}
+function playAudio(id){
+  return new Promise(res => {
+    if(!id) return res();
+    let done = false; const fin = () => { if(!done){ done = true; res(); } };
+    player.onended = fin; player.onerror = fin;
+    player.src = "audio/" + id + ".mp3";
+    const p = player.play(); if(p && p.catch) p.catch(fin);
+    setTimeout(fin, 30000);
+  });
+}
+async function typing(ms){
+  const el = document.createElement("div"); el.className = "typing"; el.innerHTML = "<i></i><i></i><i></i>";
+  $t.appendChild(el); scroll(); await sleep(ms); el.remove();
+}
+/* Message de Gossip : texte affiché, voix éventuelle */
+async function g(text, audio, opts = {}){
+  await typing(opts.fast ? 450 : Math.min(1500, 550 + text.length * 8));
+  const el = document.createElement("div"); el.className = "b g" + (opts.big ? " big" : ""); el.textContent = text;
+  $t.appendChild(el); scroll(); ping();
+  if(audio){ await sleep(250); await playAudio(audio); await sleep(350); }
+  else await sleep(Math.min(4200, 900 + text.length * 22));
+}
+async function photo(src){
+  await typing(700);
+  const el = document.createElement("div"); el.className = "b photo";
+  const im = new Image(); im.src = "photos/" + src + ".jpg"; im.onload = scroll; el.appendChild(im);
+  $t.appendChild(el); scroll(); ping(); await sleep(1600);
+}
+function me(text){ const el = document.createElement("div"); el.className = "b me"; el.textContent = text; $t.appendChild(el); scroll(); }
+function sys(text){ const el = document.createElement("div"); el.className = "sys"; el.textContent = text; $t.appendChild(el); scroll(); }
+/* Boutons de réponse. items: [{label, value, cls, disabled}] */
+function ask(items, opts = {}){
+  return new Promise(res => {
+    $d.innerHTML = ""; const box = document.createElement("div"); box.className = "choices";
+    items.forEach(it => {
+      const b = document.createElement("button"); b.textContent = it.label; if(it.cls) b.className = it.cls; b.disabled = !!it.disabled;
+      b.onclick = () => { $d.innerHTML = ""; if(!opts.silent && !it.silent) me(it.echo || it.label); res(it.value !== undefined ? it.value : it.label); };
+      box.appendChild(b);
+    });
+    $d.appendChild(box);
+  });
+}
+function askText(placeholder, extra = []){
+  return new Promise(res => {
+    $d.innerHTML = "";
+    const row = document.createElement("div"); row.className = "inrow";
+    const inp = document.createElement("input"); inp.placeholder = placeholder; inp.autocomplete = "off"; inp.autocapitalize = "off";
+    const s = document.createElement("button"); s.className = "send"; s.textContent = "↑";
+    const send = () => { const v = inp.value.trim(); if(!v) return; $d.innerHTML = ""; me(v); res({text: v}); };
+    s.onclick = send; inp.onkeydown = e => { if(e.key === "Enter") send(); };
+    row.append(inp, s); $d.appendChild(row);
+    if(extra.length){
+      const box = document.createElement("div"); box.className = "choices"; box.style.marginTop = "8px";
+      extra.forEach(it => { const b = document.createElement("button"); b.textContent = it.label; b.className = it.cls || "alt"; b.onclick = () => { $d.innerHTML = ""; res({action: it.value}); }; box.appendChild(b); });
+      $d.appendChild(box);
+    }
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+function lev(a, b){
+  const m = a.length, n = b.length, d = Array.from({length: m + 1}, (_, i) => [i]);
+  for(let j = 1; j <= n; j++) d[0][j] = j;
+  for(let i = 1; i <= m; i++) for(let j = 1; j <= n; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[m][n];
+}
+/* Tolérance : majuscules, accents, ponctuation ignorés ; 2 lettres d'écart (1 pour les mots courts) */
+function matches(input, accepted){
+  const x = norm(input), xs = x.split(" "), xj = x.replace(/ /g, "");
+  return accepted.some(a => {
+    const k = norm(a), kj = k.replace(/ /g, ""), tol = kj.length <= 3 ? 0 : kj.length <= 6 ? 1 : 2;
+    if(x.includes(k) || xj.includes(kj)) return true;
+    if(lev(xj, kj) <= tol) return true;
+    if(!k.includes(" ")) return xs.some(w => lev(w, k) <= tol);
+    return false;
+  });
+}
+function cycler(list){ let i = 0; const l = list.slice().sort(() => Math.random() - .5); return () => l[i++ % l.length]; }
+const pick = a => a[Math.floor(Math.random() * a.length)];
+
+/* ================= DONNÉES ================= */
+const TEAMS = [
+  {id: "solo", label: "Ma gueule", avec: "en solo", ues: "pour notre reine, toute seule",
+   c: ["Toute seule ? Tu n'as besoin de personne pour m'impressionner.", "Solo. Soit tu es brillante, soit tu es inconsciente. On va vite le savoir.", "Pas d'équipier, pas d'excuse, ma belle."]},
+  {id: "m", label: "Le M c le S", avec: "avec le M", ues: "pour notre reine et le M",
+   c: ["Le M à tes côtés, c'est forcément un plus.", "Mélina en renfort ? Enfin un cerveau de secours.", "Le M et le S réunis. L'Upper East Side retient son souffle."]},
+  {id: "bro", label: "Ouai Bro", avec: "avec ton Bro", ues: "pour notre reine et son Bro",
+   c: ["Avec le Bro, c'est succès assuré.", "Ton frère en renfort. Courageux de sa part.", "Le Bro est là. S'il gagne, il va le raconter pendant dix ans."]},
+  {id: "qb", label: "Queen B", avec: "avec Queen B", ues: "pour notre reine et Queen B",
+   c: ["Avec Queen B, aucun risque d'échec, ma belle.", "La reine mère entre en jeu. Tiens-toi droite.", "Queen B à tes côtés. Si tu perds, ce sera de ta faute."]},
+  {id: "ues", label: "Upper East Side", avec: "avec tout l'Upper East Side", ues: "pour notre reine et tout l'Upper East Side",
+   c: ["Tout l'Upper East Side au complet. Si vous perdez, je ne veux plus vous voir.", "Toute la famille ? Ça s'appelle tricher, mais avec élégance.", "Le clan au complet. Aucune excuse possible."]}
+];
+const XO = "XOXO, Gossip.";
+const END = {
+  onine: {n: 7, seuil: 6, top: ["Bon. Leur place est sur les marches du Met. Inclinez-vous… mais pas trop bas. " + XO, "19-fin-onine-top"], bof: ["Sur ta propre année de naissance ? Même à Brooklyn, ils font mieux. " + XO, "20-fin-onine-bof"],
+    photo: ["onine-tomate", "Spotted : R., en pleine dégustation bio. Déjà exigeante sur la provenance."]},
+  bad: {n: 15, seuil: 13, top: ["Aussi géniale que ton père. Avec des gènes pareils, franchement, je ne suis même pas surprise. " + XO, "21-fin-badromance-top"],
+    moyen: ["Fais un test de paternité, ma belle. Pas certaine que le génie soit vraiment ton père. " + XO, "22-fin-badromance-moyen"],
+    bof: ["Ma belle… tu ne te respectes même plus. Que va penser ma commu d'un niveau pareil ? " + XO, "23-fin-badromance-bof"],
+    photo: ["bad-romance-magicienne", "Lady Gaga n'a qu'à bien se tenir."]},
+  pop: {n: 14, seuil: 12, top: ["Ce soir, la séance au Palace, c'est elle qui l'offre. Profitez-en, ça n'arrivera pas deux fois. " + XO, "24-fin-popcorn-top"], bof: ["Tu regardes vraiment les films… ou juste les bandes-annonces ? " + XO, "25-fin-popcorn-bof"],
+    photo: ["popcorn-voiture", "Sa tête devant le final de Paranormal Activity."]},
+  fake: {n: 20, seuil: 16, top: ["Bon. Leur place est sur les marches du Met. Inclinez-vous… mais pas trop bas. " + XO, "26-fin-fakenews-top"], bof: ["Déçue, ma belle. Tu crois tout ce qu'on te raconte ? Heureusement que je suis là pour faire ton éducation. " + XO, "27-fin-fakenews-bof"],
+    photo: ["fakenews-filtre", "La preuve que tout ce qu'on voit en photo n'est pas vrai."]},
+  ab: {n: 19, seuil: 16, top: ["Elle connaît le monde d'avant elle mieux que les adultes de cette pièce. Ce qui, entre nous, n'était pas très difficile. " + XO, "28-fin-afterbefore-top"], bof: ["Déçue, ma belle. Tu croyais vraiment que le monde avait commencé avec toi ? " + XO, "29-fin-afterbefore-bof"],
+    photo: ["after-before-bain", "Avant le lisseur. Après le lisseur, c'est toi."]},
+  dday: {n: 10, seuil: 8, top: ["Même son jour de naissance a une meilleure culture que vous. Prenez des notes. " + XO, "30-fin-dday-top"], bof: ["Tu ne connais même pas ton propre jour, ma belle… Gênant. " + XO, "31-fin-dday-bof"],
+    photo: ["dday-chocolat", "Un anniversaire comme on les aime : du chocolat partout."]}
+};
+const GIFTS = [
+  ["Avant de commencer, un petit échauffement. Tu as le droit d'ouvrir un premier cadeau, ma Queen. Ne t'habitue pas. 🎁", "34-cadeau-1-echauffement"],
+  ["Premier jeu bouclé. Tu as largement le droit d'ouvrir un cadeau, ma Queen. Largement… c'est généreux de ma part. XOXO 🎁", "35-cadeau-2"],
+  ["Un cadeau de plus pour la reine de Constance Billard. Ouvre, ma belle, tout le monde attend. 🎁", "36-cadeau-3"],
+  ["À mi-parcours, même Blair s'accorderait une pause. Un cadeau, ma Queen… tu l'as presque mérité. 🎁", "37-cadeau-4"],
+  ["Encore un ? Tu es gâtée, ma belle. Mais je ne vais pas t'en empêcher. 🎁", "38-cadeau-5"],
+  ["Dorota, apportez le paquet suivant. Ouvre, ma Queen. Et souris, on te regarde. 🎁", "39-cadeau-6"],
+  ["Dernier jeu terminé. Tu as gagné le droit d'ouvrir un cadeau. Et ce n'est pas fini. 🎁", "40-cadeau-7"],
+  ["Avant de te quitter, un dernier secret… il reste deux cadeaux. Ouvre le premier. 🎁", "41-cadeau-8"],
+  ["Et le tout dernier, ma Queen. Le meilleur pour la fin, évidemment. 🎁", "42-cadeau-9"]
+];
+const THEMES = [
+  {id: "onine", label: "O Nine BB", run: () => gameOnine()},
+  {id: "bad", label: "Bad Romance", run: () => gameBad()},
+  {id: "pop", label: "Popcorn", run: () => gamePop()},
+  {id: "fake", label: "Fake News", run: () => gameFake()},
+  {id: "ab", label: "After/Before", run: () => gameAB()},
+  {id: "dday", label: "D Day", run: () => gameDday()}
+];
+
+/* ================= ÉTAT (sauvegardé pour reprendre après un plantage) ================= */
+let S = {played: [], gift: 0};
+const KEY = "gossip-state-v1";
+const save = () => { try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} };
+const load = () => { try{ return JSON.parse(localStorage.getItem(KEY)); }catch(e){ return null; } };
+let team = TEAMS[0], jokerUsed = false;
+
+/* ================= JOKER ================= */
+async function joker(hint, renfortOnly){
+  jokerUsed = true;
+  let c = "renfort";
+  if(!renfortOnly && hint) c = await ask([{label: "Indice de Gossip", value: "indice"}, {label: "Renfort", value: "renfort"}]);
+  if(c === "indice") await g(hint, null, {fast: true});
+  else await g("Choisis un allié pour cette question. Vite, je m'ennuie.", null, {fast: true});
+}
+const J = {label: "🃏 Joker", value: "__joker", cls: "joker"};
+
+/* ================= O NINE BB ================= */
+async function gameOnine(){
+  await g("Bienvenue à Constance Billard, ma belle. Cours d'histoire du jour : 2009. Sept questions sur tout ce qui est né la même année que toi. Spoiler : tu n'es pas la seule star de l'année.", "12-annonce-onine");
+  await g("Touche la bonne réponse. Le joker est là si tu craques.", null, {fast: true});
+  const Q = [
+    {q: "Décembre 2009. Un studio finlandais au bord de la faillite sort son 52e jeu… qui va enfin cartonner. Lequel ?", o: ["Cut the Rope", "Angry Birds", "Fruit Ninja", "Doodle Jump"], a: "Angry Birds", h: "Des cochons verts ont volé des œufs.",
+     ok: "Bien joué. Rovio avait sorti 51 jeux avant celui-là. La persévérance paie, prends-en de la graine.", ko: "Raté. Angry Birds, 52e jeu de Rovio, sorti le 11 décembre 2009. À Constance Billard, on t'aurait déjà renvoyée."},
+    {q: "Février 2009. Deux anciens de Yahoo! lancent une appli. Aujourd'hui, tu l'ouvres sans doute 50 fois par jour. Laquelle ?", o: ["Snapchat", "Telegram", "WhatsApp", "Messenger"], a: "WhatsApp", h: "Son nom, c'est ce qu'on dit en arrivant : quoi de neuf ?",
+     ok: "WhatsApp, créée en février 2009 par deux anciens de Yahoo!. Bravo, ma beauté.", ko: "WhatsApp. T'es gênante, ma beauté."},
+    {q: "17 mai 2009. Un Suédois poste un petit jeu sur un forum de développeurs indépendants. Lequel ?", o: ["Roblox", "Terraria", "Minecraft", "Among Us"], a: "Minecraft", h: "Des blocs, une pioche… et méfie-toi des Creepers.",
+     ok: "Minecraft, posté par Notch le 17 mai 2009. Des blocs partout, comme ta chambre un jour de rangement.", ko: "C'était Minecraft. Même les garçons de St. Jude le savaient."},
+    {q: "Fin novembre 2009, un studio parisien sort un jeu Wii qui va faire bouger des millions de salons. Lequel ?", o: ["SingStar", "Wii Fit", "Just Dance", "Guitar Hero"], a: "Just Dance", h: "Il suffit de copier la silhouette à l'écran…",
+     ok: "Just Dance, Ubisoft Paris, 27 novembre 2009. Un mois jour pour jour avant toi.", ko: "Just Dance. Sorti un mois jour pour jour avant toi. Lui, au moins, on sait danser dessus."},
+    {type: "texte", q: "Qui suis-je ? Je suis né le 3 janvier 2009. Mon créateur n'a jamais révélé son vrai visage. Aujourd'hui, je vaux des milliards. Écris ta réponse.", acc: ["bitcoin", "btc"], h: "Mon créateur signe Satoshi Nakamoto… mais personne ne sait qui c'est.",
+     ok: "Le Bitcoin, né le 3 janvier 2009. Comme toi, il fait beaucoup parler de lui sans qu'on sache vraiment ce qu'il vaut.", ko: "Le Bitcoin. Son créateur n'a jamais montré son visage. Contrairement à toi, sur toutes tes stories."},
+    {q: "Une nuit de neige à Paris, deux entrepreneurs n'arrivent pas à trouver de taxi. En mars 2009, ils créent… quoi ?", o: ["BlaBlaCar", "Heetch", "Uber", "Lime"], a: "Uber", h: "Au départ, ça s'appelait UberCab.",
+     ok: "Uber, né d'une soirée sans taxi à Paris. Au départ, ça s'appelait UberCab.", ko: "Uber. Serena, elle, débarque à Grand Central en train. Toi, tu attends que ton père vienne te chercher."}
+  ];
+  let score = 0;
+  for(const it of Q){
+    await g(it.q);
+    let good;
+    if(it.type === "texte"){
+      for(;;){
+        const r = await askText("Ta réponse…", [{label: "🃏 Joker", value: "joker", cls: "joker"}]);
+        if(r.action === "joker"){ await joker(it.h); continue; }
+        good = matches(r.text, it.acc);
+        if(!good){
+          const v = await ask([{label: "Validé par le jury", value: true, cls: "alt"}, {label: "Non, c'est faux", value: false, cls: "alt"}], {silent: true});
+          good = v;
+        }
+        break;
+      }
+    } else {
+      for(;;){
+        const r = await ask(it.o.map(o => ({label: o, value: o})).concat([J]));
+        if(r === "__joker"){ await joker(it.h); continue; }
+        good = r === it.a; break;
+      }
+    }
+    if(good) score++;
+    await g(good ? it.ok : it.ko);
+  }
+  /* Frise */
+  await g("Dernière épreuve : remets dans l'ordre leur date de naissance. Touche-les du plus ancien au plus récent.");
+  const items = ["Bitcoin", "WhatsApp", "Minecraft", "Angry Birds"], right = ["Bitcoin", "WhatsApp", "Minecraft", "Angry Birds"];
+  let order = [];
+  for(;;){
+    const left = items.filter(x => !order.includes(x));
+    const r = await ask(left.sort(() => Math.random() - .5).map(x => ({label: x, value: x, silent: true})).concat(order.length ? [] : [J]), {silent: true});
+    if(r === "__joker"){ await joker("Le plus ancien est né le 3 janvier. Le plus récent, le 11 décembre."); continue; }
+    order.push(r); sys(order.join("  →  "));
+    if(order.length === 4) break;
+  }
+  me(order.join(" → "));
+  const good = order.join() === right.join();
+  if(good) score++;
+  await g(good ? "Janvier, février, mai, décembre. Parfait." : "Bitcoin en janvier, WhatsApp en février, Minecraft en mai, Angry Birds en décembre. Et toi, fin décembre. Tout le monde avant toi, pour une fois.");
+  await g("Fin de O Nine BB. Score : " + score + " sur 7.", null, {big: false});
+  return score;
+}
+
+/* ================= BAD ROMANCE ================= */
+async function gameBad(){
+  await g("Changement de programme, Chouchou : ton père va lancer sa playlist maison, et toi, tu devines chaque morceau. Et si tu fais équipe avec quelqu'un… évite de te faire voler la vedette. Ce serait embarrassant.", "13-annonce-badromance-1");
+  await g("Au fait, ma belle… il est maqué, ton père ? J'en ferais bien mon quatre-heures, de ce génie. Donne-moi ton score à la fin, beauté. " + XO, "14-annonce-badromance-2");
+  await ask([{label: "Partie terminée", value: 1}]);
+  await g("Alors ? Ton score sur 15 ?", null, {fast: true});
+  let n;
+  for(;;){
+    const r = await askText("Score sur 15");
+    n = parseInt(r.text, 10);
+    if(n >= 0 && n <= 15) break;
+    await g("Un nombre entre 0 et 15, ma belle. Ce n'est pas si compliqué.", null, {fast: true});
+  }
+  return n;
+}
+
+/* ================= POPCORN ================= */
+async function gamePop(){
+  await g("Popcorn, règle simple, même pour toi : un indice, un titre. Film, série, animé ou star de YouTube, je mélange tout. Si tu sèches, deuxième indice en émojis… ta langue maternelle. 🍿", "15-annonce-popcorn");
+  await g("Tu réponds à voix haute, le salon fait jury.", null, {fast: true});
+  const T = [
+    ["Glee", "Un prof d'espagnol relance la chorale d'un lycée de l'Ohio avec les élèves les moins populaires.", "🎤🎶🏫🥤"],
+    ["Coraline", "Une porte cachée derrière le papier peint mène à une famille parfaite. Un peu trop parfaite.", "🚪🔘👁️🧵"],
+    ["Cyprien", "Niçois, il a commencé par un blog avant de devenir l'un des youtubeurs humoristes les plus suivis de France.", "👦🎥😂🌴🇫🇷\nFutur ex de Lucas."],
+    ["Very Bad Trip", "Las Vegas, un enterrement de vie de garçon, et le marié introuvable au réveil.", "🐯🛁🎰🦷"],
+    ["Fairy Tail", "Une jeune mage des constellations rejoint la guilde la plus turbulente du royaume de Fiore.", "🧚🐉🔥🔑🐱"],
+    ["Modern Family", "Faux documentaire sur trois foyers d'une même famille à Los Angeles.", "👨‍👩‍👧‍👦🎥🏠🏠🏠"],
+    ["Là-haut", "Un vieux veuf grincheux, un scout trop bavard et une promesse vieille de plusieurs décennies.", "👴🏠🎈🎈🎈"],
+    ["Mister V", "Youtubeur humoriste qui a aussi lancé sa propre marque de pizzas.", "🍕🎤😎"],
+    ["Paranormal Activity", "Un couple installe une caméra dans sa chambre pour filmer ce qui se passe la nuit.", "📹🛏️🌙👻"],
+    ["Fullmetal Alchemist: Brotherhood", "Deux frères tentent de ressusciter leur mère. L'un y perd un bras, l'autre son corps entier.", "🦾🛡️⚗️👬"],
+    ["Scènes de ménages", "Série courte de M6 : des couples de tous âges dans leur quotidien.", "👵👴🏠📺"],
+    ["Inglourious Basterds", "Paris occupé, 1944. Une jeune femme qui dirige un cinéma prépare sa vengeance.", "⚾🎬🔥🇫🇷"],
+    ["Tempête de boulettes géantes", "Un inventeur raté crée une machine qui transforme l'eau en nourriture. Ça dégénère.", "🍝🍔⛈️"],
+    ["Avatar", "Un ancien Marine paraplégique pilote un corps qui n'est pas le sien, sur une lune lointaine.", "🔵🧍🌳🏹"]
+  ];
+  const R1 = cycler(["Diva.", "Constance Billard serait fière de toi.", "Pas mal. Je déteste quand tu as raison."]);
+  const R2 = cycler(["Tu mérites à peine que je t'adresse la parole.", "Il t'a fallu des emojis. Charmant.", "Bof. Blair aurait trouvé au premier."]);
+  const R0 = cycler(["Ma beauté, t'es gênante. C'était {t}.", "{t}. Même à Brooklyn, ils ont trouvé.", "{t}. Je note. Je note tout."]);
+  let score = 0, i = 0;
+  for(const [title, c1, c2] of T){
+    i++;
+    await g("🎬 " + i + "/14\n" + c1);
+    let r;
+    for(;;){ r = await ask([{label: "Trouvé ✓", value: "ok"}, {label: "Indice suivant", value: "next", cls: "alt"}, J]); if(r === "__joker"){ await joker(null, true); continue; } break; }
+    if(r === "ok"){ score++; await g("🎬 " + title, null, {fast: true}); await g(R1(), null, {fast: true}); continue; }
+    await g(c2, null, {big: true});
+    for(;;){ r = await ask([{label: "Trouvé ✓", value: "ok"}, {label: "Je sèche", value: "ko", cls: "alt"}, J]); if(r === "__joker"){ await joker(null, true); continue; } break; }
+    if(r === "ok"){ score++; await g("🎬 " + title, null, {fast: true}); await g(R2(), null, {fast: true}); }
+    else await g(R0().replace("{t}", title));
+  }
+  await g("Popcorn terminé. Tu as trouvé " + score + " titres sur 14. Je note tout. " + XO);
+  return score;
+}
+
+/* ================= FAKE NEWS ================= */
+async function gameFake(){
+  await g("Fake News : vingt histoires sur 2009. Certaines sont vraies, d'autres sortent tout droit de mon imagination. Et dans l'Upper East Side, les rumeurs les plus folles sont souvent vraies.", "16-annonce-fakenews");
+  const F = [
+    ["En novembre 2009, Twilight, chapitre 2 : Tentation a battu le record du plus gros premier jour de l'histoire du cinéma aux États-Unis.", true, "72,7 millions de dollars le 20 novembre 2009, devant The Dark Knight. Record battu en 2011 par le dernier Harry Potter.", "Des vampires qui brillent au soleil. Le public était au rendez-vous."],
+    ["En janvier 2009, un avion de ligne a amerri en plein Paris, sur la Seine, sans faire aucune victime.", false, "Le miracle a bien eu lieu, mais sur l'Hudson, à New York, le 15 janvier 2009. Des oies dans les moteurs, et le pilote Chesley « Sully » Sullenberger qui pose l'avion sur l'eau. Les 155 personnes à bord ont survécu. Tom Hanks l'a joué au cinéma en 2016.", "Le pilote s'appelait Sully. Il n'était pas français."],
+    ["En octobre 2009, Barack Obama a reçu le prix Nobel de la paix alors qu'il était président depuis moins de 9 mois.", true, "Annoncé le 9 octobre 2009. Les candidatures avaient été closes 11 jours seulement après son investiture.", "Le comité Nobel n'a pas attendu son bilan."],
+    ["En mai 2009, les Girondins de Bordeaux ont été sacrés champions de France de foot, mettant fin à 7 titres de suite de Lyon.", true, "Le 30 mai 2009, avec Laurent Blanc sur le banc et une série record de 11 victoires d'affilée.", "Laurent Blanc était l'entraîneur."],
+    ["Après son Pepsi au concombre en 2007, Pepsi a lancé au Japon en 2009 un Pepsi au goût wasabi.", false, "Le concombre a bien existé, en 2007. Le wasabi, jamais. En 2009, Pepsi a sorti au Japon un Pepsi au haricot rouge (Azuki) et un Pepsi au shiso, une herbe japonaise qu'on sert avec les sushis.", "Pepsi a fait des choses étranges au Japon. Mais pas celle-là."],
+    ["En janvier 2009, une tempête a privé d'électricité 200 000 foyers en Gironde.", true, "La tempête Klaus, les 23 et 24 janvier 2009, avec des rafales de 150 à 172 km/h. C'est la météo allemande qui lui a donné son prénom.", "Elle portait un prénom masculin allemand."],
+    ["En avril 2009, la France a quitté l'OTAN, comme de Gaulle l'avait fait en 1966.", false, "C'est exactement l'inverse. De Gaulle avait quitté le commandement intégré en 1966, et Nicolas Sarkozy l'a fait réintégrer au sommet du 4 avril 2009.", "Sarkozy a fait le contraire de De Gaulle."],
+    ["En novembre 2009, la NASA a annoncé avoir trouvé de l'eau sur la Lune en y écrasant volontairement un morceau de fusée.", true, "Un étage de fusée de 2,3 tonnes, lancé contre un cratère. Le nuage soulevé contenait l'équivalent d'une dizaine de seaux d'eau. Annonce le 13 novembre 2009.", "Ils ont visé un cratère pour voir ce qui en sortait."],
+    ["En 2009, un bar de Manhattan a créé le « Beauty Chouchou », un cocktail au gin, à la fraise et à la mousse de citron.", false, "SPECIAL", "Un cocktail qui porte ton surnom ? Réfléchis à qui écrit ce jeu."],
+    ["En octobre 2009, des parents américains se sont aperçus que leur fils de 6 ans, disparu, traversait la ville à bord d'un ballon gonflé à l'hélium.", false, "Le ballon argenté en forme de soucoupe volante a bien survolé le Colorado le 15 octobre 2009, en direct à la télé. Mais Falcon, 6 ans, était caché dans le grenier depuis le début. Ses parents avaient tout monté. Le père a été condamné à 90 jours de prison, la mère à 20.", "Cherche du côté du grenier."],
+    ["En novembre 2009, un Japonais a épousé un personnage de jeu vidéo de sa Nintendo DS.", true, "Il se fait appeler SAL9000. La mariée : Nene Anegasaki, du jeu Love Plus. Cérémonie à Tokyo le 22 novembre 2009, avec un prêtre, des invités et une diffusion en direct sur Internet. Lune de miel à Guam, console sous le bras.", "Pas de mariée en chair et en os. Mais un vrai prêtre."],
+    ["Des chercheurs britanniques ont prouvé que les vaches qui ont un prénom donnent moins de lait.", false, "C'est l'inverse : elles en donnent plus, 454 pintes de plus par lactation. L'étude de l'université de Newcastle a reçu l'Ig Nobel 2009, le prix des recherches qui font d'abord rire, puis réfléchir.", "Les chercheurs ont trouvé l'effet exactement inverse."],
+    ["En novembre 2009, un oiseau a mis en panne le LHC, le plus grand accélérateur de particules du monde, avec un morceau de baguette.", true, "Le 3 novembre 2009, au CERN, près de Genève. Le bout de pain est tombé sur une installation électrique extérieure et a fait chauffer une partie de la machine. D'après l'AFP, l'oiseau serait un hibou. Le CERN a précisé qu'il s'en était sorti indemne, mais qu'il avait perdu son pain.", "Un bout de baguette, en Suisse."],
+    ["En 2009, Paul, une pieuvre d'un aquarium allemand, a prédit tous les matchs de l'Allemagne en Coupe du monde.", false, "Paul a bien existé, mais c'était au Mondial 2010, en Afrique du Sud. En 2009, il n'y avait même pas de Coupe du monde : elle a lieu les années paires.", "Vérifie l'année du Mondial."],
+    ["En décembre 2009, plus de 2 000 passagers de l'Eurostar entre Paris, Bruxelles et Londres sont restés bloqués dans le tunnel sous la Manche à cause du froid.", true, "Le 18 décembre, 5 trains sont tombés en panne en passant du froid du nord de la France à la chaleur du tunnel. Certains passagers ont mis jusqu'à 16 heures pour un Paris-Londres qui dure normalement 2 h 20.", "Le froid dehors, la chaleur dans le tunnel."],
+    ["Steve Jobs a présenté le premier iPad en décembre 2009, juste à temps pour Noël.", false, "Raté d'un mois : présentation le 27 janvier 2010, mise en vente en avril 2010.", "Quelques semaines trop tard pour 2009."],
+    ["À Noël 2009, une chanson de 1992 est devenue numéro 1 en Angleterre grâce à une campagne Facebook.", true, "Killing in the Name, de Rage Against the Machine. Un couple anglais a lancé un groupe Facebook pour empêcher le gagnant de X Factor d'être numéro 1 à Noël. Résultat : 500 000 téléchargements contre 450 000.", "Une campagne contre le gagnant de X Factor."],
+    ["En 2009, des astronomes ont retiré à Pluton son statut de planète.", false, "C'est arrivé trois ans plus tôt, le 24 août 2006, à Prague. Depuis, Pluton est une « planète naine ».", "Décision prise à Prague, trois ans plus tôt."],
+    ["Des chercheurs japonais ont réduit de plus de 90 % les déchets de cuisine grâce à des bactéries trouvées dans du caca de panda.", true, "Le professeur Fumiaki Taguchi, de l'université Kitasato, avec deux chercheurs chinois. Les crottes venaient des pandas du zoo d'Ueno, à Tokyo. Ig Nobel de biologie 2009.", "C'est le genre de recherche qui gagne un Ig Nobel."],
+    ["En 2009, les dirigeants de banques islandaises ont reçu un prix pour avoir ruiné leur pays.", true, "Un Ig Nobel d'économie, le prix parodique remis à Harvard. Motif : avoir montré que de toutes petites banques peuvent devenir énormes très vite, puis l'inverse, et qu'on peut faire pareil avec l'économie d'un pays entier.", "Un prix parodique, remis à Harvard."]
+  ];
+  const OK = cycler(["Brillante. Évidemment.", "Tu as l'œil, ma belle. Personne ne te la fait.", "Blair Waldorf en personne n'aurait pas mieux répondu.", "Impeccable. L'Upper East Side s'incline.", "Rien ne t'échappe. Je commence à avoir peur de toi.", "Juste. Et avec style, en plus."]);
+  const KO = cycler(["Raté. T'es gênante, ma beauté.", "On t'a vendu du rêve, et tu as acheté.", "Même à Brooklyn, ils n'y auraient pas cru.", "Tu gobes tout, ma belle. C'est presque mignon. Presque.", "Constance Billard a honte de toi.", "Tout ce qui brille n'est pas vrai, je t'avais prévenue."]);
+  let score = 0, i = 0;
+  for(const [txt, truth, rev, hint] of F){
+    i++;
+    await g("📰 " + i + "/20\n" + txt);
+    let r;
+    for(;;){ r = await ask([{label: "VRAI", value: true}, {label: "FAUX", value: false}, J]); if(r === "__joker"){ await joker(hint); continue; } break; }
+    const good = r === truth; if(good) score++;
+    if(rev === "SPECIAL"){
+      await g(r ? "Sors le nez de ton nombril, beauté. Personne à Manhattan n'a jamais baptisé un cocktail en ton honneur. Gin, fraise, mousse de citron : c'est un cousin du Clover Club. La mousse, c'était pour voir jusqu'où va ton ego. Assez loin, visiblement. " + XO
+                 : "C'est bien, ma chérie. Tu es consciente que tu n'es la star que de ton propre film. " + XO);
+    } else {
+      await g(good ? OK() : KO(), null, {fast: true});
+      await g(rev);
+    }
+  }
+  await g("Fake News terminé. Score : " + score + " sur 20.");
+  return score;
+}
+
+/* ================= AFTER/BEFORE ================= */
+async function gameAB(){
+  await g("After/Before : je te balance un truc, tu me dis s'il est arrivé avant ou après ta naissance. Rappel pour les distraites : 27 décembre 2009, le jour où l'Upper East Side a hérité de sa future reine. Il fallait bien que ça arrive.", "17-annonce-afterbefore");
+  const A = [
+    ["Snapchat.", "APRÈS", "Septembre 2011, tu allais sur tes 2 ans. Des photos qui disparaissent : tout l'inverse de mes dossiers.", "Pense au fantôme jaune."],
+    ["Spotify.", "AVANT", "Lancé le 7 octobre 2008. Ton père avait déjà ses playlists.", "Une appli suédoise. Les Suédois sont des gens précoces."],
+    ["Les Minions, dans Moi, moche et méchant.", "APRÈS", "En salles en France le 6 octobre 2010.", "Ils sont arrivés pour ta première bougie. À peu près."],
+    ["Iron Man, le tout premier film Marvel au cinéma.", "AVANT", "30 avril 2008 en France.", "Tony Stark a commencé sa carrière sans toi."],
+    ["La saison 10 de Koh-Lanta, au Viêtnam.", "APRÈS", "Diffusée à partir du 17 septembre 2010 sur TF1.", "Dix saisons, ça prend du temps."],
+    ["Mario Kart Wii.", "AVANT", "11 avril 2008 en Europe, avec son volant en plastique blanc.", "La Wii était déjà dans les salons quand tu es arrivée."],
+    ["Nell Fisher, Holly dans la saison 5 de Stranger Things.", "APRÈS", "Née fin 2011. Elle joue déjà dans Stranger Things. Et toi, tu fais quoi de ta vie ?", "Elle avait 14 ans à la sortie de la saison 5."],
+    ["Le film Requiem for a Dream.", "AVANT", "Présenté au Festival de Cannes en mai 2000, en salles en France en mars 2001. Près de dix ans avant toi.", "Jared Leto était déjà star, et toi, même pas un projet."],
+    ["La série Game of Thrones.", "APRÈS", "Premier épisode le 17 avril 2011 sur HBO. L'hiver est arrivé quand tu avais un an.", "Winter is coming. Mais après ta première bougie."],
+    ["Le deuxième iPhone, l'iPhone 3G.", "AVANT", "Sorti le 11 juillet 2008. Tu n'existais pas, il y en avait déjà deux.", "Le premier date de 2007."],
+    ["Candy Crush.", "APRÈS", "Lancé sur Facebook le 12 avril 2012. Ta mère y a sûrement passé plus de temps que toi.", "Des bonbons à aligner, quand tu avais 2 ans."],
+    ["Shein.", "AVANT", "Fondé en Chine en octobre 2008, sous un autre nom : ZZKKO.", "Ton dressing en ligne a un an de plus que toi."],
+    ["Pinterest.", "APRÈS", "Mars 2010, d'abord sur invitation. Tu avais 3 mois.", "Quelques mois après ta naissance."],
+    ["Naruto Shippuden.", "AVANT", "15 février 2007 au Japon.", "La suite de Naruto a commencé deux ans avant toi."],
+    ["Thank Me Later, le premier album de Drake.", "APRÈS", "15 juin 2010. Pendant que tu apprenais à marcher.", "Il a attendu que tu sois là pour se lancer."],
+    ["L'Attaque des Titans, l'animé.", "APRÈS", "Diffusion à partir du 7 avril 2013 au Japon.", "Des géants derrière des murs, quand tu avais 3 ans."],
+    ["La PS3.", "AVANT", "23 mars 2007 en Europe.", "La PS4 est après toi. Celle-ci, non."],
+    ["Netflix en France.", "APRÈS", "Le 15 septembre 2014. Tu as vécu presque 5 ans sans Netflix. Je ne sais pas comment tu as survécu.", "Tu étais déjà à l'école."],
+    ["Dernière, et pas des moindres : la série Gossip Girl.", "AVANT", "19 septembre 2007 aux États-Unis. L'Upper East Side existait deux ans avant toi. Moi aussi. Et je t'attendais.", "Blair a eu son bac bien avant que tu saches marcher."]
+  ];
+  const OK = cycler(["Même Chuck Bass est impressionné. Et Chuck Bass n'est jamais impressionné.", "Tu as le flair d'une Waldorf, ma belle.", "Spotted : R., qui connaît son époque mieux que Dan Humphrey ne connaît Serena.", "Une place sur les marches du Met, réservée à ton nom.", "Même Dorota n'aurait pas été aussi rapide.", "On sert du champagne au Palace pour moins que ça.", "Constance Billard devrait accrocher ta photo dans le hall.", "Blair Waldorf vient de me demander ton numéro.", "Tu brilles plus que le Met un soir de gala.", "Reine un jour, reine toujours."]);
+  const KO = cycler(["Retour à Brooklyn, ma belle. Sans escale.", "Nelly Yuki se frotte les mains.", "Quelque part, Georgina Sparks est morte de rire.", "Même Little J n'aurait pas osé.", "Tu viens de perdre ta place sur les marches du Met.", "Constance Billard va revoir ton dossier d'admission.", "Même le portier du Palace t'aurait recalée.", "Dan Humphrey a plus de style que cette réponse. Et c'est dire.", "Je note. Et je n'oublie jamais rien.", "Tu me fais de la peine, beauté. Un peu. Très peu."]);
+  let score = 0, i = 0;
+  for(const [txt, ans, rev, hint] of A){
+    i++;
+    await g("⏳ " + i + "/19\n" + txt);
+    let r;
+    for(;;){ r = await ask([{label: "AVANT", value: "AVANT"}, {label: "APRÈS", value: "APRÈS"}, J]); if(r === "__joker"){ await joker(hint); continue; } break; }
+    const good = r === ans; if(good) score++;
+    await g(good ? OK() : KO(), null, {fast: true});
+    await g(rev);
+  }
+  await g("After/Before terminé. Score : " + score + " sur 19.");
+  return score;
+}
+
+/* ================= D DAY ================= */
+async function gameDday(){
+  await g("D Day : le 27 décembre n'est pas un jour comme les autres. Il s'en est passé, des choses, ce jour-là. Je raconte, tu trouves. Et ne me dis pas que tu ne connais pas ta propre date… ce serait gênant.", "18-annonce-dday");
+  await g("Écris ta réponse. Les fautes d'orthographe, je les pardonne. L'ignorance, beaucoup moins.", null, {fast: true});
+  const D = [
+    ["Spotted, un 27 décembre 1945, selon Volkswagen : la production en série d'une petite voiture ronde démarre à Wolfsburg. Au cinéma, on l'appellera Choupette. Comment on la surnomme en France ?", ["coccinelle", "cocinelle", "coxinelle", "beetle", "cox"], "La Coccinelle. Ronde, increvable, adorée. Un peu comme toi.", "Elle a le nom d'un insecte à points noirs."],
+    ["Spotted, le 27 décembre 2016 : une actrice américaine nous quitte. Elle était la princesse la plus célèbre d'une galaxie très, très lointaine. Qui est-ce ?", ["carrie fisher", "fisher", "leia", "princesse leia", "carie"], "Carrie Fisher, la princesse Leia de Star Wars.", "Elle portait deux macarons de cheveux sur les oreilles."],
+    ["Spotted, un 27 décembre 1822, à Dole : naissance d'un petit garçon qui sauvera des millions de vies. Son nom est écrit sur ta brique de lait. Qui est-ce ?", ["pasteur", "louis pasteur"], "Louis Pasteur. Vaccin contre la rage, pasteurisation. Ta brique de lait lui dit merci.", "Pense au mot écrit sur le lait : pasteurisé."],
+    ["Spotted, chaque 27 décembre : un personnage d'animé fête son anniversaire officiel. Une héritière timide, amoureuse en secret d'un ninja blond depuis l'enfance. Qui est-ce ?", ["hinata", "hinata hyuga", "hyuga", "hyuuga"], "Hinata Hyûga, de Naruto. Elle a fini par épouser son ninja. Prends-en de la graine.", "Le ninja blond, c'est Naruto."],
+    ["Spotted, la semaine du 27 décembre 1975 : un groupe britannique est numéro 1 des albums au Royaume-Uni. Le disque contient un morceau façon opéra de près de six minutes, et le chanteur deviendra célèbre pour sa moustache. Quel groupe ?", ["queen"], "Queen, avec A Night at the Opera et Bohemian Rhapsody. Is this the real life ? Oui, ma belle.", "Leur chanteur s'appelait Freddie."],
+    ["Spotted, un 27 décembre 1982 : Jack Swigert nous quitte. Tu ne connais pas ? Pourtant, il a prononcé l'une des phrases les plus célèbres de l'histoire de l'humanité. Et il ne l'a pas prononcée les pieds sur terre. Alors, il a dit quoi, ce bon vieux Jack ?", ["houston"], "« Okay, Houston, we've had a problem here. » Avril 1970, Apollo 13. Et non, ce n'est pas Tom Hanks qui l'a dit en premier. " + XO, "Il était astronaute, et il appelait le Texas."],
+    ["Spotted, un 27 décembre 1831 : un jeune Anglais de 22 ans embarque sur le HMS Beagle pour un tour du monde de près de cinq ans. Il en revient avec de quoi bâtir la théorie de l'évolution. Rien que ça. Qui est-ce ?", ["darwin", "charles darwin"], "Charles Darwin. Sans ce voyage, pas de théorie de l'évolution.", "Les pinsons des Galápagos le connaissent bien."],
+    ["Spotted, un 27 décembre 2000 : sortie en France d'un film de M. Night Shyamalan, inspiré des comics. Un homme aux os fragiles comme du verre, un agent de sécurité seul survivant d'une catastrophe ferroviaire. Quel est son titre ?", ["incassable", "unbreakable"], "Incassable. Comme ma réputation.", "Le contraire de fragile."],
+    ["Spotted, le soir du 27 décembre 1999 : une tempête frappe la Gironde, la deuxième en deux jours. Elle porte le prénom de quelqu'un dans cette pièce. Lequel ?", ["martin"], "La tempête Martin. Il y a des prénoms qui font du bruit.", "Regarde ton Bro."],
+    ["Spotted, un 27 décembre 1995, à Manhattan : naissance d'un acteur. Sa mère est new-yorkaise, son père est un Français né à Nîmes. Il a été Paul Atréides, Willy Wonka, Bob Dylan, et même Marty Mauser, pongiste prêt à tout. Qui est-ce ?", ["chalamet", "timothee", "timothee chalamet"], "Timothée Chalamet. Vous avez le même anniversaire. Ne me remercie pas.", "Son prénom commence par Timo…"]
+  ];
+  const OK = cycler(["Tu connais ton jour mieux que moi. Presque.", "Spotted : R., encyclopédie vivante de l'Upper East Side.", "Même Serena n'aurait pas eu la réponse. Remarque, Serena n'a jamais la réponse.", "Joyeux anniversaire à toi, et à ta culture.", "Je te réserve une table au Campbell Apartment."]);
+  const KO = cycler(["C'est ton anniversaire, et tu ne sais même pas ce qui s'y passe.", "Même Vanessa Abrams aurait trouvé.", "Je retire mon carton d'invitation.", "Les marches du Met viennent de rétrécir. Plus de place pour toi.", "Grand Central est par là, ma belle. Un train part pour très loin."]);
+  let score = 0, i = 0;
+  for(const [txt, acc, rev, hint] of D){
+    i++;
+    await g("📅 " + i + "/10\n" + txt);
+    let good = false;
+    for(;;){
+      const r = await askText("Ta réponse…", [{label: "🃏 Joker", value: "joker", cls: "joker"}, {label: "Je sèche", value: "pass"}]);
+      if(r.action === "joker"){ await joker(hint); continue; }
+      if(r.action === "pass"){ me("Je sèche…"); good = false; break; }
+      good = matches(r.text, acc);
+      if(!good) good = await ask([{label: "Validé par le jury", value: true, cls: "alt"}, {label: "Non, c'est faux", value: false, cls: "alt"}], {silent: true});
+      break;
+    }
+    if(good) score++;
+    await g(good ? OK() : KO(), null, {fast: true});
+    await g(rev);
+  }
+  await g("D Day terminé. Score : " + score + " sur 10.");
+  return score;
+}
+
+/* ================= FIN DE JEU, CADEAUX ================= */
+async function endOfGame(th, score){
+  const E = END[th.id];
+  const top = score >= E.seuil;
+  if(th.id === "bad"){
+    const line = score >= 13 ? E.top : score >= 8 ? E.moyen : E.bof;
+    if(top) await g("📣 Upper East Side : " + score + " sur 15 " + team.ues + ".", null, {fast: true});
+    await g(line[0], line[1]);
+  } else if(top){
+    await g("📣 Upper East Side : " + score + " sur " + E.n + " " + team.ues + ".", null, {fast: true});
+    await g(E.top[0], E.top[1]);
+  } else {
+    await g(E.bof[0], E.bof[1]);
+  }
+  if(top){
+    if(team.id === "m"){
+      await photo("le-m-c-le-s");
+      await g("Spotted : le M et le S, le duo le plus redouté de Constance Billard. Je ne sais pas laquelle est la plus dangereuse… et je préfère ne pas savoir. " + XO, "33-le-m-c-le-s");
+    } else if(jokerUsed){
+      await g("Ma beauté a encore brillé de sa grande culture… avec un petit coup de pouce. Alors je vous en donne un peu plus. " + XO, "32-coup-de-pouce");
+      await photo(E.photo[0]);
+      await g(E.photo[1], null, {fast: true});
+    } else if(team.id === "solo"){
+      await photo("ma-gueule-grimace");
+      await g("Toute seule, et toujours aussi photogénique.", null, {fast: true});
+    }
+  }
+}
+async function gift(){
+  const [t, a] = GIFTS[S.gift] || GIFTS[GIFTS.length - 1];
+  await g(t, a);
+  const r = await ask([{label: "Cadeau ouvert 🎁", value: "ok"}, {label: "passer", value: "skip", cls: "tiny", silent: true}]);
+  S.gift++; save();
+}
+
+/* ================= DÉROULÉ ================= */
+async function opening(){
+  await g("Bonsoir, Upper East Side. Ici Gossip, votre seule source fiable sur la vie scandaleuse de l'élite girondine.", "01-ouverture-1");
+  await g("Ce soir, une certaine R. fête ses 17 ans. Dix-sept. L'âge où l'on se croit reine du monde alors qu'on ne règne que sur sa chambre.", "02-ouverture-2");
+  await g("J'ai la flemme de t'expliquer, ma belle, mais tu pourras faire équipe avec les noms suivants. Si tu ne comprends pas qui est qui, c'est que je t'ai surestimée. Tu auras donc la surprise.", "03-ouverture-3");
+  await typing(700);
+  const box = document.createElement("div"); box.className = "teams";
+  TEAMS.forEach(t => { const s = document.createElement("span"); s.textContent = t.label; box.appendChild(s); });
+  $t.appendChild(box); scroll(); ping(); await sleep(2500);
+  await g("Une fois que tu es prête, envoie-moi un message, beauté. Je t'expliquerai la suite des événements.", "04-ouverture-4");
+  await ask([{label: "Je suis prête 💅", value: 1}]);
+  await g("O Nine BB. Ton année de naissance. 2009, l'année où le monde a commencé à tourner autour de toi. Enfin, c'est ce que tu crois.", "05-theme-onine");
+  await g("Bad Romance, le blind test. Ton père aux platines, toi aux réponses… On a tous hâte de voir ça.", "06-theme-badromance");
+  await g("Popcorn : films, séries, animés. Trouve le titre avant que je perde patience… et je n'en ai pas beaucoup.", "07-theme-popcorn");
+  await g("Fake News : vrai ou faux ? Tout ce qui brille n'est pas vrai, ma belle… Moi, je sais toujours.", "08-theme-fakenews");
+  await g("After/Before : avant ta naissance, ou après ? Tu vas enfin comprendre que le monde existait avant toi. Si, si.", "09-theme-afterbefore");
+  await g("D Day : le 27 décembre, ton jour… Désolée de te l'apprendre, mais tu n'es pas la seule à l'avoir marqué.", "10-theme-dday");
+  await g("Quand tu veux lancer le Gossip Game, envoie-moi un message. Je ne bouge pas. " + XO, "11-lancement");
+  await ask([{label: "Lancer le Gossip Game 👑", value: 1}]);
+  await gift();
+}
+async function mainLoop(){
+  while(S.played.length < THEMES.length){
+    await g("Choisis ton thème, ma belle.", null, {fast: true});
+    const thId = await ask(THEMES.map(t => ({label: t.label, value: t.id, disabled: S.played.includes(t.id)})));
+    const th = THEMES.find(t => t.id === thId);
+    await g("Et avec qui ?", null, {fast: true});
+    const tId = await ask(TEAMS.map(t => ({label: t.label, value: t.id})));
+    team = TEAMS.find(t => t.id === tId); jokerUsed = false;
+    await g("C'est parti pour " + th.label + " " + team.avec + ". " + pick(team.c));
+    const score = await th.run();
+    await endOfGame(th, score);
+    S.played.push(th.id); save();
+    await gift();
+  }
+  await closing();
+}
+async function closing(){
+  await g("Six épreuves, et une reine toujours debout. Je dois l'admettre, ma belle… tu m'as impressionnée. Ne le répète à personne, j'ai une réputation.", "43-cloture-1");
+  await gift();
+  await gift();
+  await photo("cloture-im-a-star");
+  await g("Ce soir, l'Upper East Side tout entier n'a qu'une chose à te dire… on t'aime, Chouchou. Ton père, ta mère, ton Bro, ton M. Et même moi, qui n'aime personne.", "44-cloture-2");
+  await g("Joyeux anniversaire, ma Queen. Profite bien de tes 17 ans, je garde un œil sur toi. On se retrouve l'année prochaine pour de nouveaux potins. Tu sais que tu m'adores. " + XO);
+  S.done = true; save();
+  $d.innerHTML = "";
+}
+
+/* ================= DÉMARRAGE ================= */
+async function unlock(){
+  try{ actx = new (window.AudioContext || window.webkitAudioContext)(); await actx.resume(); }catch(e){}
+  try{ player.src = "audio/01-ouverture-1.mp3"; player.muted = true; await player.play(); player.pause(); player.currentTime = 0; player.muted = false; }catch(e){ player.muted = false; }
+  try{ if("wakeLock" in navigator){ wakeLock = await navigator.wakeLock.request("screen"); } }catch(e){}
+  document.getElementById("splash").remove();
+}
+document.addEventListener("visibilitychange", async () => {
+  try{ if(document.visibilityState === "visible" && "wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
+});
+const saved = load();
+if(saved && !saved.done && (saved.played.length || saved.gift)) document.getElementById("resume").hidden = false;
+document.getElementById("go").onclick = async () => {
+  S = {played: [], gift: 0}; save();
+  await unlock(); await opening(); await mainLoop();
+};
+document.getElementById("resume").onclick = async () => {
+  S = saved; await unlock();
+  await g("Tu croyais m'échapper ? On reprend où on en était, ma belle.", null, {fast: true});
+  if(S.played.length === THEMES.length) await closing(); else await mainLoop();
+};
+/* Réinitialisation discrète : 5 tapes rapides sur l'avatar */
+let taps = 0, tt = null;
+document.getElementById("hdr").onclick = () => {
+  taps++; clearTimeout(tt); tt = setTimeout(() => taps = 0, 1500);
+  if(taps >= 5 && confirm("Tout réinitialiser ?")){ localStorage.removeItem(KEY); location.reload(); }
+};
+</script>
+</body>
+</html>
